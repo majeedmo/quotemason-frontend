@@ -1,0 +1,77 @@
+// Thin client for the QuoteMason FastAPI backend (backend/app/api/main.py).
+// NEXT_PUBLIC_API_BASE points at the Render deployment in prod; defaults to
+// the local uvicorn dev server.
+
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000";
+
+export interface Contact {
+  email: string;
+  name?: string;
+  phone?: string;
+}
+
+export interface ChatResponse {
+  reply: string;
+  action: string | null;
+  trigger_level: string | null;
+  routing_packet: Record<string, unknown> | null;
+  quote_id: number | null;
+}
+
+export interface Quote {
+  id: number;
+  thread_id: string;
+  version: number;
+  draft_md: string;
+  routing_packet: Record<string, unknown> | null;
+  status: "pending_review" | "edited" | "approved" | "superseded";
+  estimator_edit_md: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApproveResponse {
+  quote: Quote;
+  mailto_url: string;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...init?.headers },
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+export const api = {
+  chat: (thread_id: string, message: string, contact?: Contact | null) =>
+    request<ChatResponse>("/chat", {
+      method: "POST",
+      body: JSON.stringify({ thread_id, message, contact }),
+    }),
+  listQuotes: (status?: string) =>
+    request<Quote[]>(`/quotes${status ? `?status=${status}` : ""}`),
+  getQuote: (id: number) => request<Quote>(`/quotes/${id}`),
+  editQuote: (id: number, edited_md: string) =>
+    request<Quote>(`/quotes/${id}/edit`, {
+      method: "POST",
+      body: JSON.stringify({ edited_md }),
+    }),
+  approveQuote: (id: number) =>
+    request<ApproveResponse>(`/quotes/${id}/approve`, { method: "POST" }),
+  reviseQuote: (id: number, feedback: string) =>
+    request<Quote>(`/quotes/${id}/revise`, {
+      method: "POST",
+      body: JSON.stringify({ feedback }),
+    }),
+};

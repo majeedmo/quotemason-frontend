@@ -131,6 +131,7 @@ export default function EstimatePage() {
   const [files, setFiles] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     // One-time client hydration of the stored contact (sessionStorage is
@@ -171,6 +172,7 @@ export default function EstimatePage() {
     const text = input.trim();
     if (!text || busy || done) return;
     setInput("");
+    if (composerRef.current) composerRef.current.style.height = "auto";
     setError(null);
     setMessages((m) => [...m, { role: "user", text }]);
     setBusy(true);
@@ -220,7 +222,7 @@ export default function EstimatePage() {
               m.role === "user" ? (
                 <div
                   key={i}
-                  className="ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-accent px-4 py-2.5 text-white shadow-sm"
+                  className="ml-auto max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-accent px-4 py-2.5 text-white shadow-sm"
                 >
                   {m.text}
                 </div>
@@ -321,24 +323,38 @@ export default function EstimatePage() {
             </div>
           </div>
           <form
-            className="mx-auto flex max-w-3xl gap-2 px-4 py-3 sm:px-6"
+            className="mx-auto flex max-w-3xl items-end gap-2 px-4 py-3 sm:px-6"
             onSubmit={(e) => {
               e.preventDefault();
               send();
             }}
           >
-            <input
+            <textarea
+              ref={composerRef}
+              rows={1}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                e.target.style.height = "auto";
+                e.target.style.height = `${e.target.scrollHeight}px`;
+              }}
+              onKeyDown={(e) => {
+                // Enter inserts a newline (multiline intake); send with the button
+                // or ⌘/Ctrl+Enter.
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
               disabled={busy || done !== null}
               placeholder={
                 done !== null
                   ? "This conversation is complete — start over for a new estimate"
                   : busy
                     ? "Please wait…"
-                    : "Describe your project…"
+                    : "Describe your project…  (⌘/Ctrl+Enter to send)"
               }
-              className="min-w-0 flex-1 rounded-full border border-stone-300 bg-white px-4 py-2.5 text-sm outline-none focus:border-accent disabled:bg-stone-100"
+              className="min-w-0 max-h-40 flex-1 resize-none overflow-y-auto rounded-2xl border border-stone-300 bg-white px-4 py-2.5 text-sm leading-relaxed outline-none focus:border-accent disabled:bg-stone-100"
             />
             <button
               type="submit"

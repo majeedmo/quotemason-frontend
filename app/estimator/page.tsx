@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, type Quote } from "@/lib/api";
+import { api, type PriceResolutionRow, type Quote } from "@/lib/api";
 
 // QuoteMason estimator console — the human review gate. Single estimator
 // persona, no auth (per the product-flow decisions). The agent never sends
@@ -20,6 +20,16 @@ const STATUS_STYLE: Record<Quote["status"], string> = {
   superseded: "bg-stone-200 text-stone-500",
 };
 
+type StatusFilter = Quote["status"] | "all";
+
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: "pending_review", label: "Pending review" },
+  { value: "edited", label: "Edited" },
+  { value: "approved", label: "Approved" },
+  { value: "superseded", label: "Superseded" },
+  { value: "all", label: "All" },
+];
+
 function contactOf(q: Quote): { email?: string; name?: string; phone?: string } | null {
   const c = q.routing_packet?.contact;
   return c && typeof c === "object" ? (c as { email?: string; name?: string; phone?: string }) : null;
@@ -33,11 +43,66 @@ function StatusBadge({ status }: { status: Quote["status"] }) {
   );
 }
 
+function UnpricedLineRow({
+  row,
+  busy,
+  onSubmit,
+}: {
+  row: PriceResolutionRow;
+  busy: boolean;
+  onSubmit: (priceCad: number, note: string) => void;
+}) {
+  const [price, setPrice] = useState("");
+  const [note, setNote] = useState("");
+  const parsed = Number(price);
+  const canSubmit = price.trim() !== "" && Number.isFinite(parsed) && parsed > 0;
+
+  return (
+    <li className="rounded-lg border border-stone-200 bg-stone-50 p-3">
+      <div className="text-sm font-medium">
+        {row.description || row.category}
+        {row.quantity != null && (
+          <span className="ml-2 font-normal text-stone-500">
+            {row.quantity} {row.unit}
+          </span>
+        )}
+      </div>
+      {row.note && <p className="mt-0.5 text-xs text-stone-500">{row.note}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          type="number"
+          min="0"
+          step="0.01"
+          value={price}
+          onChange={(e) => setPrice(e.target.value)}
+          placeholder="Price (CAD)"
+          className="w-32 rounded-lg border border-stone-300 px-2 py-1 text-sm outline-none focus:border-accent"
+        />
+        <input
+          type="text"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Note (optional)"
+          className="min-w-0 flex-1 rounded-lg border border-stone-300 px-2 py-1 text-sm outline-none focus:border-accent"
+        />
+        <button
+          onClick={() => onSubmit(parsed, note)}
+          disabled={busy || !canSubmit}
+          className="rounded-full bg-accent px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
+        >
+          Set price
+        </button>
+      </div>
+    </li>
+  );
+}
+
 export default function EstimatorPage() {
   const [quotes, setQuotes] = useState<Quote[]>([]);
   const [selected, setSelected] = useState<Quote | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("pending_review");
 
   const [mode, setMode] = useState<"view" | "edit" | "revise">("view");
   const [editText, setEditText] = useState("");
@@ -46,20 +111,29 @@ export default function EstimatorPage() {
   const [mailto, setMailto] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  const refresh = useCallback(async (selectId?: number) => {
-    try {
-      const rows = await api.listQuotes();
-      setQuotes(rows);
-      setError(null);
-      if (selectId != null) {
-        setSelected(rows.find((q) => q.id === selectId) ?? null);
+  const refresh = useCallback(
+    async (selectId?: number) => {
+      try {
+        const rows = await api.listQuotes(statusFilter === "all" ? undefined : statusFilter);
+        setQuotes(rows);
+        setError(null);
+        if (selectId != null) {
+          // Only sync `selected` when the mutated/selected quote is still in
+          // the filtered list -- e.g. approving while filtered to "pending
+          // review" moves it out of view, but the caller already set
+          // `selected` to the fresh row (for the mailto/confirmation panel),
+          // so don't null it back out here.
+          const match = rows.find((q) => q.id === selectId);
+          if (match) setSelected(match);
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to load quotes — is the backend running?");
+      } finally {
+        setLoading(false);
       }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load quotes — is the backend running?");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [statusFilter],
+  );
 
   useEffect(() => {
     // Initial queue load; all setState happens after the fetch resolves.
@@ -113,6 +187,13 @@ export default function EstimatorPage() {
       return row.id;
     });
 
+  const overridePrice = (takeoffLineRef: string, priceCad: number, note: string) =>
+    run("Saving price…", async () => {
+      const row = await api.priceLine(selected!.id, takeoffLineRef, priceCad, note);
+      setSelected(row);
+      return row.id;
+    });
+
   async function copyBody() {
     if (!selected) return;
     await navigator.clipboard.writeText(selected.estimator_edit_md ?? selected.draft_md);
@@ -121,6 +202,9 @@ export default function EstimatorPage() {
   }
 
   const actionable = selected && ["pending_review", "edited"].includes(selected.status);
+  const unpriced = (selected?.stage_outputs?.price_resolution ?? []).filter(
+    (r) => r.price_source === "unpriced",
+  );
 
   return (
     <div className="flex min-h-screen flex-1 flex-col">
@@ -153,6 +237,24 @@ export default function EstimatorPage() {
             >
               Refresh
             </button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {STATUS_FILTERS.map((f) => (
+              <button
+                key={f.value}
+                onClick={() => {
+                  setLoading(true);
+                  setStatusFilter(f.value);
+                }}
+                className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                  statusFilter === f.value
+                    ? "bg-accent text-white"
+                    : "border border-stone-300 text-stone-600 hover:border-stone-400"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
           <ul className="mt-3 space-y-2">
             {loading && <li className="text-sm text-stone-500">Loading…</li>}
@@ -354,6 +456,25 @@ export default function EstimatorPage() {
 
                 {mode === "view" && (
                   <>
+                    {actionable && unpriced.length > 0 && (
+                      <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                        <h3 className="text-sm font-semibold text-amber-900">
+                          Lines needing a price ({unpriced.length})
+                        </h3>
+                        <ul className="mt-2 space-y-2">
+                          {unpriced.map((row) => (
+                            <UnpricedLineRow
+                              key={row.takeoff_line_ref}
+                              row={row}
+                              busy={!!busy}
+                              onSubmit={(priceCad, note) =>
+                                overridePrice(row.takeoff_line_ref, priceCad, note)
+                              }
+                            />
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                     {selected.routing_packet && (
                       <details className="mb-4 rounded-lg border border-stone-200 bg-stone-50 p-3 text-xs">
                         <summary className="cursor-pointer font-medium text-stone-600">

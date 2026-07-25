@@ -38,6 +38,16 @@ export interface PriceResolutionRow {
   note?: string | null;
 }
 
+// A row the pipeline couldn't usably price -- either explicitly "unpriced",
+// or a Tavily fallback that returned narrative text with no parseable
+// number (seen live: "Cabinetry -- material/supply" came back price_source
+// "tavily" with only an "answer" string, no extended_quoted_cad, and the
+// drafting LLM correctly wrote "estimator to price" for it). Must match
+// backend/app/api/main.py's _needs_price exactly.
+export const needsPrice = (r: PriceResolutionRow) =>
+  r.price_source === "unpriced" ||
+  (r.price_source === "tavily" && r.extended_quoted_cad == null);
+
 export interface Quote {
   id: number;
   thread_id: string;
@@ -103,9 +113,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ feedback }),
     }),
-  priceLine: (id: number, takeoffLineRef: string, price_cad: number, note?: string) =>
-    request<Quote>(`/quotes/${id}/lines/${takeoffLineRef}/price`, {
+  priceLines: (
+    id: number,
+    overrides: { takeoff_line_ref: string; price_cad: number; note?: string }[],
+  ) =>
+    request<Quote>(`/quotes/${id}/lines/price`, {
       method: "POST",
-      body: JSON.stringify({ price_cad, note: note || undefined }),
+      body: JSON.stringify({ overrides }),
     }),
 };

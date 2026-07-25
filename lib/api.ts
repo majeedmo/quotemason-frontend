@@ -36,6 +36,10 @@ export interface ApproveResponse {
   mailto_url: string;
 }
 
+export interface LoginResponse {
+  ok: boolean;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -54,6 +58,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  login: (username: string, password: string) =>
+    request<LoginResponse>("/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
   chat: (thread_id: string, message: string, contact?: Contact | null) =>
     request<ChatResponse>("/chat", {
       method: "POST",

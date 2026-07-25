@@ -221,8 +221,8 @@ export default function Home() {
             <Link href="/estimate" className="hover:text-white">
               Get an estimate
             </Link>
-            <Link href="/estimator" className="hover:text-white">
-              Estimator console
+            <Link href="/login" className="hover:text-white">
+              Estimator login
             </Link>
           </nav>
           <div className="text-sm text-stone-400 md:text-right">

@@ -19,6 +19,25 @@ export interface ChatResponse {
   quote_id: number | null;
 }
 
+export interface PriceResolutionRow {
+  category: string;
+  description?: string;
+  quantity?: number;
+  unit?: string;
+  takeoff_line_ref: string;
+  price_source:
+    | "price_sheet"
+    | "allowance"
+    | "labor_rate"
+    | "tavily"
+    | "unpriced"
+    | "estimator_override";
+  unit_price_quoted_cad?: number | null;
+  extended_quoted_cad?: number | null;
+  source_detail?: string;
+  note?: string | null;
+}
+
 export interface Quote {
   id: number;
   thread_id: string;
@@ -29,6 +48,7 @@ export interface Quote {
   estimator_edit_md: string | null;
   created_at: string;
   updated_at: string;
+  stage_outputs: { price_resolution: PriceResolutionRow[] } | null;
 }
 
 export interface ApproveResponse {
@@ -82,5 +102,10 @@ export const api = {
     request<Quote>(`/quotes/${id}/revise`, {
       method: "POST",
       body: JSON.stringify({ feedback }),
+    }),
+  priceLine: (id: number, takeoffLineRef: string, price_cad: number, note?: string) =>
+    request<Quote>(`/quotes/${id}/lines/${takeoffLineRef}/price`, {
+      method: "POST",
+      body: JSON.stringify({ price_cad, note: note || undefined }),
     }),
 };

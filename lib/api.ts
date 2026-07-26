@@ -48,6 +48,14 @@ export const needsPrice = (r: PriceResolutionRow) =>
   r.price_source === "unpriced" ||
   (r.price_source === "tavily" && r.extended_quoted_cad == null);
 
+export interface GenerationSummary {
+  total_cost_usd: number;
+  cost_is_complete: boolean;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  llm_calls: number;
+}
+
 export interface Quote {
   id: number;
   thread_id: string;
@@ -58,7 +66,11 @@ export interface Quote {
   estimator_edit_md: string | null;
   created_at: string;
   updated_at: string;
-  stage_outputs: { price_resolution: PriceResolutionRow[] } | null;
+  stage_outputs: {
+    price_resolution: PriceResolutionRow[];
+    generation_summary?: GenerationSummary | null;
+    generation_duration_seconds?: number | null;
+  } | null;
   property_key: string | null;
 }
 
@@ -80,6 +92,31 @@ export function propertyLabel(q: Quote): string {
 export interface ApproveResponse {
   quote: Quote;
   mailto_url: string;
+}
+
+export interface GenerationEvent {
+  id: number;
+  quote_id: number;
+  thread_id: string;
+  version: number;
+  trigger: "initial" | "revise" | "price_override";
+  duration_seconds: number;
+  cost_usd: number | null;
+  cost_is_complete: boolean;
+  input_tokens: number;
+  output_tokens: number;
+  llm_calls: number;
+  created_at: string;
+}
+
+export interface GenerationStatsResponse {
+  totals: {
+    count: number;
+    total_cost_usd: number;
+    avg_duration_seconds: number;
+    avg_cost_usd: number;
+  };
+  recent: GenerationEvent[];
 }
 
 export interface LoginResponse {
@@ -137,4 +174,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ overrides }),
     }),
+  generationStats: (days = 30) =>
+    request<GenerationStatsResponse>(`/quotes/generation-stats?days=${days}`),
 };

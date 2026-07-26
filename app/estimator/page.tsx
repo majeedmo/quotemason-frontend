@@ -35,6 +35,23 @@ function contactOf(q: Quote): { email?: string; name?: string; phone?: string } 
   return c && typeof c === "object" ? (c as { email?: string; name?: string; phone?: string }) : null;
 }
 
+// Pipeline processing time (excludes the customer intake conversation --
+// customer-paced, not a system cost signal) and cumulative LLM spend across
+// the whole job to date (every intake turn + every revision/price override).
+function generationInfo(q: Quote): string | null {
+  const duration = q.stage_outputs?.generation_duration_seconds;
+  const summary = q.stage_outputs?.generation_summary;
+  if (duration == null && !summary) return null;
+  const parts: string[] = [];
+  if (duration != null) parts.push(`Generated in ${duration}s`);
+  if (summary) {
+    const prefix = summary.cost_is_complete ? "$" : "~$";
+    const tokens = summary.total_input_tokens + summary.total_output_tokens;
+    parts.push(`${prefix}${summary.total_cost_usd.toFixed(4)} total LLM cost so far (${tokens.toLocaleString()} tokens)`);
+  }
+  return parts.join(" · ");
+}
+
 function StatusBadge({ status }: { status: Quote["status"] }) {
   return (
     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[status]}`}>
@@ -341,6 +358,9 @@ export default function EstimatorPage() {
                     thread {selected.thread_id} · updated{" "}
                     {new Date(selected.updated_at).toLocaleString()}
                   </div>
+                  {generationInfo(selected) && (
+                    <div className="text-xs text-stone-500">{generationInfo(selected)}</div>
+                  )}
                   {contactOf(selected) && (
                     <div className="mt-0.5 text-xs font-medium text-stone-700">
                       Client:{" "}

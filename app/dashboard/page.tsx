@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { api, type GenerationStatsResponse } from "@/lib/api";
 
 // Demo-only estimator dashboard. Everything below is mocked/hardcoded — no
 // backend calls. Reached via /login, which sets the sessionStorage flag this
@@ -34,9 +35,13 @@ const STATS = [
   { label: "Avg quote value", value: "$24,600" },
 ];
 
+const GENERATION_STATS_WINDOW_DAYS = 30;
+
 export default function DashboardPage() {
   const router = useRouter();
   const [ready, setReady] = useState(false);
+  const [genStats, setGenStats] = useState<GenerationStatsResponse | null>(null);
+  const [genStatsError, setGenStatsError] = useState<string | null>(null);
 
   useEffect(() => {
     // One-time client hydration of the session flag (sessionStorage is
@@ -48,6 +53,19 @@ export default function DashboardPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setReady(true);
   }, [router]);
+
+  const loadGenStats = useCallback(() => {
+    api
+      .generationStats(GENERATION_STATS_WINDOW_DAYS)
+      .then(setGenStats)
+      .catch((e) => setGenStatsError(e instanceof Error ? e.message : String(e)));
+  }, []);
+
+  useEffect(() => {
+    // Real data (unlike everything else on this page) -- fetched once the
+    // demo-login gate above has passed.
+    if (ready) loadGenStats();
+  }, [ready, loadGenStats]);
 
   if (!ready) return null;
 
@@ -153,6 +171,82 @@ export default function DashboardPage() {
                 </li>
               ))}
             </ul>
+          </div>
+
+          <div className="rounded-xl border border-stone-200 bg-white p-5 md:col-span-2">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-stone-500">
+                  Quote generation (last {GENERATION_STATS_WINDOW_DAYS} days)
+                </h2>
+                <p className="text-xs text-accent">live data — everything else on this page is mock</p>
+              </div>
+              <button onClick={loadGenStats} className="text-sm text-accent hover:underline">
+                Refresh
+              </button>
+            </div>
+
+            {genStatsError && (
+              <p className="mt-3 text-sm text-red-900">
+                Failed to load: {genStatsError}
+              </p>
+            )}
+            {!genStatsError && !genStats && (
+              <p className="mt-3 text-sm text-stone-500">Loading…</p>
+            )}
+            {genStats && (
+              <>
+                <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-lg border border-stone-200 p-3">
+                    <div className="text-xs text-stone-500">Quotes generated</div>
+                    <div className="mt-1 text-xl font-semibold">{genStats.totals.count}</div>
+                  </div>
+                  <div className="rounded-lg border border-stone-200 p-3">
+                    <div className="text-xs text-stone-500">Avg generation time</div>
+                    <div className="mt-1 text-xl font-semibold">
+                      {genStats.totals.avg_duration_seconds.toFixed(1)}s
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-stone-200 p-3">
+                    <div className="text-xs text-stone-500">Avg LLM cost / generation</div>
+                    <div className="mt-1 text-xl font-semibold">
+                      ${genStats.totals.avg_cost_usd.toFixed(4)}
+                    </div>
+                  </div>
+                </div>
+
+                {genStats.recent.length === 0 ? (
+                  <p className="mt-4 text-sm text-stone-500">
+                    No quote generations in the last {GENERATION_STATS_WINDOW_DAYS} days.
+                  </p>
+                ) : (
+                  <ul className="mt-4 divide-y divide-stone-100">
+                    {genStats.recent.map((e) => (
+                      <li key={e.id} className="flex items-center justify-between py-2 text-sm">
+                        <div>
+                          <div className="font-medium">
+                            Quote #{e.quote_id} v{e.version}{" "}
+                            <span className="text-xs font-normal text-stone-500">
+                              ({e.trigger.replace("_", " ")})
+                            </span>
+                          </div>
+                          <div className="text-xs text-stone-500">
+                            {new Date(e.created_at).toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-medium">
+                            {e.duration_seconds}s · {e.cost_is_complete ? "$" : "~$"}
+                            {(e.cost_usd ?? 0).toFixed(4)}
+                          </div>
+                          <div className="text-xs text-stone-500">{e.llm_calls} LLM calls</div>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
           </div>
         </div>
       </main>

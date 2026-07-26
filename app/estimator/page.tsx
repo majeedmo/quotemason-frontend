@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, needsPrice, type PriceResolutionRow, type Quote } from "@/lib/api";
+import { api, needsPrice, propertyLabel, type PriceResolutionRow, type Quote } from "@/lib/api";
 
 // QuoteMason estimator console — the human review gate. Single estimator
 // persona, no auth (per the product-flow decisions). The agent never sends
@@ -108,6 +108,7 @@ export default function EstimatorPage() {
   const [mailto, setMailto] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [priceDrafts, setPriceDrafts] = useState<Record<string, PriceDraft>>({});
+  const [showPricing, setShowPricing] = useState(false);
 
   const refresh = useCallback(
     async (selectId?: number) => {
@@ -146,6 +147,7 @@ export default function EstimatorPage() {
     setCopied(false);
     setEditText(q.estimator_edit_md ?? q.draft_md);
     setPriceDrafts({});
+    setShowPricing(false);
   }
 
   async function run(label: string, fn: () => Promise<number | undefined>) {
@@ -192,22 +194,27 @@ export default function EstimatorPage() {
     return `${row.takeoff_line_ref}#${idx}`;
   }
 
-  const saveUpdates = () =>
-    run("Saving prices…", async () => {
-      const overrides = unpriced
-        .map((row, idx) => ({ row, draft: priceDrafts[priceKey(row, idx)] }))
-        .filter(({ draft }) => draft && draft.price.trim() !== "" && Number(draft.price) > 0)
-        .map(({ row, draft }) => ({
-          takeoff_line_ref: row.takeoff_line_ref,
-          price_cad: Number(draft.price),
-          note: draft.note.trim() || undefined,
-        }));
-      if (overrides.length === 0) return undefined;
+  const saveUpdates = () => {
+    const overrides = unpriced
+      .map((row, idx) => ({ row, draft: priceDrafts[priceKey(row, idx)] }))
+      .filter(({ draft }) => draft && draft.price.trim() !== "" && Number(draft.price) > 0)
+      .map(({ row, draft }) => ({
+        takeoff_line_ref: row.takeoff_line_ref,
+        price_cad: Number(draft.price),
+        note: draft.note.trim() || undefined,
+      }));
+    if (overrides.length === 0) return;
+    // Hide the panel the instant Save is clicked, before the (often
+    // slow -- a real redraft) request even resolves, so it never looks
+    // "stuck" showing stale inputs while busy.
+    setShowPricing(false);
+    return run("Saving prices…", async () => {
       const row = await api.priceLines(selected!.id, overrides);
       setSelected(row);
       setPriceDrafts({});
       return row.id;
     });
+  };
 
   async function copyBody() {
     if (!selected) return;
@@ -294,7 +301,7 @@ export default function EstimatorPage() {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium">
-                      Quote #{q.id} <span className="text-stone-400">v{q.version}</span>
+                      {propertyLabel(q)} <span className="text-stone-400">- v{q.version}</span>
                     </span>
                     <StatusBadge status={q.status} />
                   </div>
@@ -325,7 +332,8 @@ export default function EstimatorPage() {
                   </button>
                   <div className="flex items-center gap-2">
                     <h2 className="font-semibold">
-                      Quote #{selected.id} <span className="text-stone-400">v{selected.version}</span>
+                      {propertyLabel(selected)}{" "}
+                      <span className="text-stone-400">- v{selected.version}</span>
                     </h2>
                     <StatusBadge status={selected.status} />
                   </div>
@@ -348,6 +356,14 @@ export default function EstimatorPage() {
                 </div>
                 {actionable && mode === "view" && !busy && (
                   <div className="flex flex-wrap gap-2">
+                    {unpriced.length > 0 && (
+                      <button
+                        onClick={() => setShowPricing((s) => !s)}
+                        className="rounded-full border border-amber-300 bg-amber-50 px-4 py-1.5 text-sm text-amber-900 hover:border-amber-400"
+                      >
+                        Fill Remaining ({unpriced.length})
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         setEditText(selected.estimator_edit_md ?? selected.draft_md);
@@ -473,7 +489,7 @@ export default function EstimatorPage() {
 
                 {mode === "view" && (
                   <>
-                    {actionable && unpriced.length > 0 && (
+                    {actionable && showPricing && unpriced.length > 0 && (
                       <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
                         <h3 className="text-sm font-semibold text-amber-900">
                           Lines needing a price ({unpriced.length})

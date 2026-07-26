@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, type PriceResolutionRow, type Quote } from "@/lib/api";
+import { api, needsPrice, type PriceResolutionRow, type Quote } from "@/lib/api";
 
 // QuoteMason estimator console — the human review gate. Single estimator
 // persona, no auth (per the product-flow decisions). The agent never sends
@@ -43,20 +43,24 @@ function StatusBadge({ status }: { status: Quote["status"] }) {
   );
 }
 
+interface PriceDraft {
+  price: string;
+  note: string;
+}
+
+// Controlled row: no submit button, no busy state of its own -- all N
+// unpriced lines on a quote share one "Save updates" action so pricing
+// several lines never forces more than one new draft version, and no
+// single row's in-flight state gets mistaken for every row being busy.
 function UnpricedLineRow({
   row,
-  busy,
-  onSubmit,
+  value,
+  onChange,
 }: {
   row: PriceResolutionRow;
-  busy: boolean;
-  onSubmit: (priceCad: number, note: string) => void;
+  value: PriceDraft;
+  onChange: (next: PriceDraft) => void;
 }) {
-  const [price, setPrice] = useState("");
-  const [note, setNote] = useState("");
-  const parsed = Number(price);
-  const canSubmit = price.trim() !== "" && Number.isFinite(parsed) && parsed > 0;
-
   return (
     <li className="rounded-lg border border-stone-200 bg-stone-50 p-3">
       <div className="text-sm font-medium">
@@ -73,25 +77,18 @@ function UnpricedLineRow({
           type="number"
           min="0"
           step="0.01"
-          value={price}
-          onChange={(e) => setPrice(e.target.value)}
+          value={value.price}
+          onChange={(e) => onChange({ ...value, price: e.target.value })}
           placeholder="Price (CAD)"
           className="w-32 rounded-lg border border-stone-300 px-2 py-1 text-sm outline-none focus:border-accent"
         />
         <input
           type="text"
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
+          value={value.note}
+          onChange={(e) => onChange({ ...value, note: e.target.value })}
           placeholder="Note (optional)"
           className="min-w-0 flex-1 rounded-lg border border-stone-300 px-2 py-1 text-sm outline-none focus:border-accent"
         />
-        <button
-          onClick={() => onSubmit(parsed, note)}
-          disabled={busy || !canSubmit}
-          className="rounded-full bg-accent px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
-        >
-          Set price
-        </button>
       </div>
     </li>
   );
@@ -110,6 +107,7 @@ export default function EstimatorPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [mailto, setMailto] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, PriceDraft>>({});
 
   const refresh = useCallback(
     async (selectId?: number) => {
@@ -147,6 +145,7 @@ export default function EstimatorPage() {
     setMailto(null);
     setCopied(false);
     setEditText(q.estimator_edit_md ?? q.draft_md);
+    setPriceDrafts({});
   }
 
   async function run(label: string, fn: () => Promise<number | undefined>) {
@@ -187,10 +186,26 @@ export default function EstimatorPage() {
       return row.id;
     });
 
-  const overridePrice = (takeoffLineRef: string, priceCad: number, note: string) =>
-    run("Saving price…", async () => {
-      const row = await api.priceLine(selected!.id, takeoffLineRef, priceCad, note);
+  function priceKey(row: PriceResolutionRow, idx: number) {
+    // Index-qualified: a takeoff line can produce multiple price_resolution
+    // rows sharing one takeoff_line_ref, so the ref alone isn't a safe key.
+    return `${row.takeoff_line_ref}#${idx}`;
+  }
+
+  const saveUpdates = () =>
+    run("Saving prices…", async () => {
+      const overrides = unpriced
+        .map((row, idx) => ({ row, draft: priceDrafts[priceKey(row, idx)] }))
+        .filter(({ draft }) => draft && draft.price.trim() !== "" && Number(draft.price) > 0)
+        .map(({ row, draft }) => ({
+          takeoff_line_ref: row.takeoff_line_ref,
+          price_cad: Number(draft.price),
+          note: draft.note.trim() || undefined,
+        }));
+      if (overrides.length === 0) return undefined;
+      const row = await api.priceLines(selected!.id, overrides);
       setSelected(row);
+      setPriceDrafts({});
       return row.id;
     });
 
@@ -202,9 +217,11 @@ export default function EstimatorPage() {
   }
 
   const actionable = selected && ["pending_review", "edited"].includes(selected.status);
-  const unpriced = (selected?.stage_outputs?.price_resolution ?? []).filter(
-    (r) => r.price_source === "unpriced",
-  );
+  const unpriced = (selected?.stage_outputs?.price_resolution ?? []).filter(needsPrice);
+  const hasFilledPrice = unpriced.some((row, idx) => {
+    const draft = priceDrafts[priceKey(row, idx)];
+    return draft && draft.price.trim() !== "" && Number(draft.price) > 0;
+  });
 
   return (
     <div className="flex min-h-screen flex-1 flex-col">
@@ -462,17 +479,29 @@ export default function EstimatorPage() {
                           Lines needing a price ({unpriced.length})
                         </h3>
                         <ul className="mt-2 space-y-2">
-                          {unpriced.map((row) => (
-                            <UnpricedLineRow
-                              key={row.takeoff_line_ref}
-                              row={row}
-                              busy={!!busy}
-                              onSubmit={(priceCad, note) =>
-                                overridePrice(row.takeoff_line_ref, priceCad, note)
-                              }
-                            />
-                          ))}
+                          {unpriced.map((row, idx) => {
+                            const key = priceKey(row, idx);
+                            return (
+                              <UnpricedLineRow
+                                key={key}
+                                row={row}
+                                value={priceDrafts[key] ?? { price: "", note: "" }}
+                                onChange={(next) =>
+                                  setPriceDrafts((prev) => ({ ...prev, [key]: next }))
+                                }
+                              />
+                            );
+                          })}
                         </ul>
+                        <div className="mt-3 flex justify-end">
+                          <button
+                            onClick={saveUpdates}
+                            disabled={!!busy || !hasFilledPrice}
+                            className="rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-white disabled:opacity-40"
+                          >
+                            Save updates
+                          </button>
+                        </div>
                       </div>
                     )}
                     {selected.routing_packet && (

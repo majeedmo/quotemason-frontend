@@ -59,6 +59,22 @@ export interface Quote {
   created_at: string;
   updated_at: string;
   stage_outputs: { price_resolution: PriceResolutionRow[] } | null;
+  property_key: string | null;
+}
+
+// property_key is "{scope}|{address}", normalized to lowercase for dedup
+// matching (app/guardrails.py:property_key) -- recover a display-friendly
+// address from it. Falls back to the quote id when no address was captured.
+export function propertyLabel(q: Quote): string {
+  const key = q.property_key;
+  if (!key) return `Quote #${q.id}`;
+  const address = key.includes("|") ? key.slice(key.indexOf("|") + 1) : key;
+  const titled = address
+    .split(" ")
+    .filter(Boolean)
+    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .join(" ");
+  return titled || `Quote #${q.id}`;
 }
 
 export interface ApproveResponse {
